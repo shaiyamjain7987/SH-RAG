@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import re
 import uuid
 from typing import Any
 
@@ -54,6 +55,134 @@ def get_pipeline(model: str) -> RAGPipeline:
     else:
         st.session_state.pipeline.groq_model = model
     return st.session_state.pipeline
+
+
+_SPEAK_BUTTON = st.components.v2.component(
+    "pip_speak_button",
+    html="""
+<button id="speak-btn" type="button" class="speak-btn" aria-label="Read answer aloud">
+  <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+    <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>
+  </svg>
+  <span id="speak-label">Listen</span>
+</button>
+""",
+    css="""
+.speak-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: var(--st-button-radius, 9999px);
+  border: 1px solid var(--st-border-color, #e5ddcf);
+  background: var(--st-secondary-background-color, #f2ede3);
+  color: var(--st-text-color, #1f1a14);
+  font-family: var(--st-font, sans-serif);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  line-height: 1.4;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+.speak-btn:hover,
+.speak-btn.speaking {
+  border-color: var(--st-primary-color, #c2410c);
+  color: var(--st-primary-color, #c2410c);
+}
+.speak-btn:focus-visible {
+  outline: 2px solid var(--st-primary-color, #c2410c);
+  outline-offset: 2px;
+}
+.speak-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+""",
+    js="""
+export default function (component) {
+  const { data, parentElement } = component;
+  const btn = parentElement.querySelector("#speak-btn");
+  const label = parentElement.querySelector("#speak-label");
+  if (!btn || !label) return;
+
+  const text = (data && data.text) ? String(data.text).trim() : "";
+
+  if (!("speechSynthesis" in window)) {
+    btn.disabled = true;
+    label.textContent = "Voice unsupported";
+    return;
+  }
+
+  let isSpeaking = false;
+
+  const setIdle = () => {
+    isSpeaking = false;
+    btn.classList.remove("speaking");
+    label.textContent = "Listen";
+    btn.setAttribute("aria-label", "Read answer aloud");
+    if (window.__pipActiveStop === stopSpeaking) {
+      window.__pipActiveStop = null;
+    }
+  };
+
+  const stopSpeaking = () => {
+    window.speechSynthesis.cancel();
+    setIdle();
+  };
+
+  btn.onclick = () => {
+    if (isSpeaking) {
+      stopSpeaking();
+      return;
+    }
+    if (!text) return;
+
+    if (typeof window.__pipActiveStop === "function") {
+      window.__pipActiveStop();
+    } else {
+      window.speechSynthesis.cancel();
+    }
+
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = 1.0;
+    utterance.onend = setIdle;
+    utterance.onerror = setIdle;
+
+    isSpeaking = true;
+    btn.classList.add("speaking");
+    label.textContent = "Stop";
+    btn.setAttribute("aria-label", "Stop reading aloud");
+    window.__pipActiveStop = stopSpeaking;
+    window.speechSynthesis.speak(utterance);
+  };
+
+  return () => {
+    if (isSpeaking) {
+      window.speechSynthesis.cancel();
+      if (window.__pipActiveStop === stopSpeaking) {
+        window.__pipActiveStop = null;
+      }
+    }
+  };
+}
+""",
+)
+
+
+def _clean_for_speech(markdown_text: str) -> str:
+    """Strip Markdown punctuation so text-to-speech reads cleanly."""
+    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", markdown_text)
+    cleaned = re.sub(r"【[^】]*】", "", cleaned)
+    cleaned = re.sub(r"[`*_>#~]", "", cleaned)
+    return " ".join(cleaned.split())
+
+
+def render_message_actions(answer_text: str, msg_id: str) -> None:
+    """Render the voice read-aloud button and feedback controls for a reply."""
+    spoken_text = _clean_for_speech(answer_text)
+    with st.container(horizontal=True, vertical_alignment="center"):
+        _SPEAK_BUTTON(data={"text": spoken_text}, key=f"speak_{msg_id}")
+        st.feedback("thumbs", key=f"feedback_{msg_id}", persist_state="session")
 
 
 def render_sources(sources: list[SearchResult]) -> None:
@@ -149,7 +278,7 @@ def _run_rag_turn(
             render_sources(sources)
 
             msg_id = uuid.uuid4().hex
-            st.feedback("thumbs", key=f"feedback_{msg_id}", persist_state="session")
+            render_message_actions(answer, msg_id)
             st.session_state.messages.append(
                 {
                     "id": msg_id,
@@ -272,7 +401,7 @@ for msg in st.session_state.messages:
         st.markdown(msg["content"])
         render_sources(msg.get("sources", []))
         if msg["role"] == "assistant":
-            st.feedback("thumbs", key=f"feedback_{msg['id']}", persist_state="session")
+            render_message_actions(msg["content"], msg["id"])
 
 # --- Quick follow-up suggestion pills when ready ---
 prompt_text: str | None = None
@@ -290,11 +419,12 @@ if st.session_state.indexed_names and not new_files:
         prompt_text = STARTER_PROMPTS[picked]
         suggestion_slot.empty()
 
-# --- Chat input supporting both text and direct PDF attachments ---
+# --- Chat input supporting text, PDF attachments, and voice mic ---
 submission = st.chat_input(
-    "Ask Pip anything about your PDFs (or attach another file)...",
+    "Ask Pip by typing, attaching a PDF, or using the mic...",
     accept_file="multiple",
     file_type=["pdf"],
+    accept_audio=True,
     submit_mode="stop",
 )
 
@@ -317,7 +447,28 @@ if submission:
                     chunk_overlap=chunk_overlap,
                 )
 
-    prompt_text = (submission.text or "").strip()
+    typed_text = (submission.text or "").strip()
+    spoken_query = ""
+    if submission.audio:
+        try:
+            pipeline = get_pipeline(selected_model)
+            with st.spinner("Pip is listening to your voice prompt..."):
+                spoken_query = pipeline.transcribe_audio(
+                    submission.audio.getvalue(),
+                    getattr(submission.audio, "name", "voice.wav"),
+                )
+            if not spoken_query and not typed_text:
+                st.warning(
+                    "I couldn't hear any words in that recording — try speaking a bit closer to your mic.",
+                    icon=":material/mic_off:",
+                )
+        except Exception as exc:
+            st.error(
+                f"Could not transcribe voice prompt: {exc}",
+                icon=":material/error:",
+            )
+
+    prompt_text = " ".join(part for part in (typed_text, spoken_query) if part).strip()
     if not prompt_text and submission.files:
         names = ", ".join(f.name for f in submission.files)
         prompt_text = f"Give me a friendly overview of {names} with key takeaways."

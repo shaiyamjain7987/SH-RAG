@@ -18,6 +18,7 @@ from src.vector_store import FaissVectorStore, SearchResult
 load_dotenv()
 
 DEFAULT_GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+DEFAULT_STT_MODEL = os.getenv("GROQ_STT_MODEL", "whisper-large-v3-turbo")
 
 SYSTEM_PROMPT = (
     "You are Pip, a warm, friendly, and helpful document-reading assistant. "
@@ -183,3 +184,22 @@ class RAGPipeline:
     def reset(self) -> None:
         """Clear all indexed vectors and metadata."""
         self.vector_store.clear()
+
+    def transcribe_audio(
+        self,
+        audio_bytes: bytes,
+        filename: str = "voice.wav",
+    ) -> str:
+        """Transcribe recorded audio bytes into text using Groq Whisper."""
+        if self._client is None:
+            raise ValueError(
+                "GROQ_API_KEY is not configured in .env. Please add it to your environment."
+            )
+        if not audio_bytes:
+            return ""
+
+        transcription = self._client.audio.transcriptions.create(
+            model=DEFAULT_STT_MODEL,
+            file=(filename, audio_bytes),
+        )
+        return (getattr(transcription, "text", "") or "").strip()
