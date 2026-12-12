@@ -1,0 +1,27 @@
+# Container-image Vercel Function entrypoint for Streamlit RAG Document Intelligence.
+# Vercel auto-detects Dockerfile.vercel at the repository root.
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PORT=80 \
+    HF_HOME=/app/.cache/huggingface \
+    STREAMLIT_SERVER_HEADLESS=true \
+    STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
+
+WORKDIR /app
+
+# Install CPU-only PyTorch first to avoid large CUDA wheels on Linux builds.
+COPY requirements.txt .
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch && \
+    pip install --no-cache-dir -r requirements.txt && \
+    python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('all-MiniLM-L6-v2')"
+
+COPY app.py .
+COPY assets/ assets/
+COPY .streamlit/ .streamlit/
+COPY src/ src/
+
+EXPOSE 80
+
+CMD ["sh", "-c", "streamlit run app.py --server.port=${PORT:-80} --server.address=0.0.0.0 --server.headless=true"]

@@ -1,0 +1,23 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environment variables & Vercel local metadata
+.env
+.env*.local
+.vercel/
+
+# Local uploaded/test data
+data/*
+
+# OS / IDE
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

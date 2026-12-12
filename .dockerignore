@@ -1,0 +1,13 @@
+.venv
+venv
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+.vercel
+__pycache__
+*.py[cod]
+data/*
+.DS_Store
+Thumbs.db
